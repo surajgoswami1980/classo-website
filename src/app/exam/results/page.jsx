@@ -102,7 +102,7 @@ export default function ExamResultsPage() {
                   <p className="text-3xl font-bold mt-1">{reportCard.summary.percentage}%</p>
                 </div>
                 <div className="text-right">
-                  <div className={`inline-block px-4 py-2 rounded-lg text-lg font-bold ${reportCard.summary.result === 'PASS' ? 'bg-green-500/20 text-green-200' : 'bg-red-500/20 text-red-200'}`}>
+                  <div className={`inline-block px-4 py-2 rounded-lg text-lg font-bold ${reportCard.summary.result === 'PASS' ? 'bg-green-500/20 text-green-200' : reportCard.summary.result === 'PENDING' ? 'bg-amber-500/20 text-amber-200' : 'bg-red-500/20 text-red-200'}`}>
                     {reportCard.summary.result}
                   </div>
                 </div>
@@ -139,11 +139,13 @@ export default function ExamResultsPage() {
                       <p className="text-xs text-gray-400">Max: {subject.max_marks} | Pass: {subject.passing_marks || 33}</p>
                     </div>
                     <div className="flex items-center gap-3">
-                      <span className="text-sm font-bold text-gray-900">{subject.marks_obtained ?? '-'}</span>
+                      <span className="text-sm font-bold text-gray-900">{subject.is_absent ? 'AB' : (subject.marks_obtained ?? '-')}</span>
                       <span className={`text-xs font-semibold px-2 py-0.5 rounded ${getGradeColor(subject.grade)}`}>
                         {subject.grade}
                       </span>
-                      {subject.passed ? (
+                      {subject.marks_obtained === null && !subject.is_absent ? (
+                        <span className="text-xs text-gray-400">–</span>
+                      ) : subject.passed ? (
                         <span className="text-xs text-green-600">✓</span>
                       ) : (
                         <span className="text-xs text-red-600">✗</span>

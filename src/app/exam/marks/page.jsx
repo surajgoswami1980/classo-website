@@ -19,6 +19,7 @@ export default function EnterMarksPage() {
   const [sections, setSections] = useState([]);
   const [students, setStudents] = useState([]);
   const [marks, setMarks] = useState({});
+  const [absent, setAbsent] = useState({});
 
   // Filters
   const [selectedExam, setSelectedExam] = useState('');
@@ -87,14 +88,17 @@ export default function EnterMarksPage() {
         const data = res.data.data;
         setStudents(data.students || []);
 
-        // Pre-fill marks
+        // Pre-fill marks and absentees
         const existing = {};
+        const abs = {};
         data.students.forEach((s) => {
-          if (s.marks_obtained !== null) {
-            existing[s.student_id] = s.marks_obtained.toString();
+          if (s.is_absent) abs[s.student_id] = true;
+          else if (s.marks_obtained !== null && s.marks_obtained !== undefined) {
+            existing[s.student_id] = String(Number(s.marks_obtained));
           }
         });
         setMarks(existing);
+        setAbsent(abs);
       } catch (err) {
         toast.error('Failed to load data');
       } finally {
@@ -104,6 +108,8 @@ export default function EnterMarksPage() {
     fetchData();
   }, [selectedExam, selectedSubject, selectedClass, selectedSection]);
 
+  const toggleAbsent = (studentId) => setAbsent({ ...absent, [studentId]: !absent[studentId] });
+
   const handleMarksChange = (studentId, value) => {
     // Allow only valid numbers
     if (value === '' || (!isNaN(value) && Number(value) >= 0 && Number(value) <= maxMarks)) {
@@ -112,9 +118,13 @@ export default function EnterMarksPage() {
   };
 
   const handleSubmit = async () => {
-    // Validate all marks filled
-    const filledStudents = Object.entries(marks).filter(([_, v]) => v !== '');
-    if (filledStudents.length === 0) {
+    // Absent students are saved as absent; everyone else needs a number.
+    const rows = students
+      .filter((s) => absent[s.student_id] || (marks[s.student_id] ?? '') !== '')
+      .map((s) => absent[s.student_id]
+        ? { student_id: s.student_id, is_absent: true }
+        : { student_id: s.student_id, marks_obtained: Number(marks[s.student_id]) });
+    if (rows.length === 0) {
       toast.error('Please enter marks for at least one student');
       return;
     }
@@ -124,17 +134,14 @@ export default function EnterMarksPage() {
       const payload = {
         exam_id: parseInt(selectedExam),
         exam_subject_id: parseInt(selectedSubject),
-        max_marks: maxMarks,
-        marks: filledStudents.map(([student_id, value]) => ({
-          student_id: parseInt(student_id),
-          marks_obtained: Number(value),
-        })),
+        marks: rows,
       };
 
       await api.post('/exam/marks/enter', payload);
-      toast.success(`Marks saved for ${filledStudents.length} students`);
+      toast.success(`Marks saved for ${rows.length} students`);
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Failed to save marks');
+      const m = err.response?.data?.message;
+      toast.error(Array.isArray(m) ? m[0] : (m || 'Failed to save marks'));
     } finally {
       setSubmitting(false);
     }
@@ -166,7 +173,7 @@ export default function EnterMarksPage() {
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
           <select
             value={selectedExam}
-            onChange={(e) => { setSelectedExam(e.target.value); setSelectedSubject(''); setStudents([]); }}
+            onChange={(e) => { setSelectedExam(e.target.value); setSelectedSubject(''); setExamSubjects([]); setStudents([]); }}
             className="px-3 py-2.5 border border-gray-300 rounded-xl text-sm focus:ring-2 focus:ring-blue-500 outline-none"
           >
             <option value="">Select Exam</option>
@@ -175,7 +182,7 @@ export default function EnterMarksPage() {
 
           <select
             value={selectedClass}
-            onChange={(e) => { setSelectedClass(e.target.value); setSelectedSection(''); setStudents([]); }}
+            onChange={(e) => { setSelectedClass(e.target.value); setSelectedSection(''); setSelectedSubject(''); setExamSubjects([]); setStudents([]); }}
             className="px-3 py-2.5 border border-gray-300 rounded-xl text-sm focus:ring-2 focus:ring-blue-500 outline-none"
           >
             <option value="">Select Class</option>
@@ -211,7 +218,7 @@ export default function EnterMarksPage() {
             <span>Max Marks:</span>
             <span className="font-bold text-gray-900">{maxMarks}</span>
             <span className="ml-auto text-xs text-gray-400">
-              Filled: {Object.values(marks).filter(v => v !== '').length} / {students.length}
+              Filled: {students.filter((s) => absent[s.student_id] || (marks[s.student_id] ?? '') !== '').length} / {students.length}
             </span>
           </div>
         )}
@@ -219,6 +226,8 @@ export default function EnterMarksPage() {
         {/* Student marks grid */}
         {loading ? (
           <div className="text-center py-12 text-gray-500">Loading students...</div>
+        ) : selectedExam && selectedClass && examSubjects.length === 0 ? (
+          <div className="text-center py-12 text-gray-400">No subjects are set for this class in this exam. Ask the school admin to choose them first.</div>
         ) : students.length === 0 ? (
           <div className="text-center py-12 text-gray-400">Select exam, class, section, and subject to begin</div>
         ) : (
@@ -227,30 +236,42 @@ export default function EnterMarksPage() {
               {/* Table header */}
               <div className="grid grid-cols-12 gap-2 px-4 py-3 bg-gray-50 border-b text-xs font-medium text-gray-500 uppercase tracking-wide">
                 <div className="col-span-1">Roll</div>
-                <div className="col-span-6">Student Name</div>
+                <div className="col-span-5">Student Name</div>
                 <div className="col-span-3">Marks (out of {maxMarks})</div>
+                <div className="col-span-1 text-center">Abs</div>
                 <div className="col-span-2 text-center">Grade</div>
               </div>
 
               {/* Student rows */}
               {students.map((student) => {
                 const value = marks[student.student_id] || '';
-                const grade = value !== '' ? calculateGrade((Number(value) / maxMarks) * 100) : '-';
+                const isAbs = !!absent[student.student_id];
+                const grade = isAbs ? 'AB' : value !== '' ? calculateGrade((Number(value) / maxMarks) * 100) : '-';
 
                 return (
                   <div key={student.student_id} className="grid grid-cols-12 gap-2 items-center px-4 py-2.5 border-b last:border-0 hover:bg-gray-50">
                     <div className="col-span-1 text-sm text-gray-500">{student.roll_number || '#'}</div>
-                    <div className="col-span-6 text-sm text-gray-800 font-medium truncate">{student.name}</div>
+                    <div className="col-span-5 text-sm text-gray-800 font-medium truncate">{student.name}</div>
                     <div className="col-span-3">
                       <input
                         type="number"
                         min="0"
                         max={maxMarks}
                         step="0.5"
-                        value={value}
+                        value={isAbs ? '' : value}
+                        disabled={isAbs}
                         onChange={(e) => handleMarksChange(student.student_id, e.target.value)}
                         placeholder="—"
                         className={`w-full px-3 py-1.5 border rounded-lg text-sm text-center font-medium outline-none focus:ring-2 focus:ring-blue-500 transition ${getMarkColor(value)}`}
+                      />
+                    </div>
+                    <div className="col-span-1 text-center">
+                      <input
+                        type="checkbox"
+                        checked={isAbs}
+                        onChange={() => toggleAbsent(student.student_id)}
+                        aria-label={` absent`}
+                        className="h-4 w-4 rounded border-gray-300 text-purple-600 focus:ring-purple-500"
                       />
                     </div>
                     <div className="col-span-2 text-center">
