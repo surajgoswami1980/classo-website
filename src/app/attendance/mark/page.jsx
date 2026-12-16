@@ -21,10 +21,32 @@ export default function MarkAttendancePage() {
   const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
   const [attendance, setAttendance] = useState({});
   const [isAlreadyMarked, setIsAlreadyMarked] = useState(false);
+  const [mode, setMode] = useState('daily');
+  const [subjects, setSubjects] = useState([]);
+  const [subject, setSubject] = useState('');
+  const [classesLoaded, setClassesLoaded] = useState(false);
+  const lecture = mode === 'subject';
 
   useEffect(() => {
     if (!isAuthenticated) router.replace('/login');
   }, [isAuthenticated]);
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    api.get('/attendance/mode')
+      .then((r) => setMode(r.data?.data?.mode === 'subject' ? 'subject' : 'daily'))
+      .catch(() => {});
+  }, [isAuthenticated]);
+
+  // Lecture mode: subjects this teacher may take for the chosen class + section
+  useEffect(() => {
+    setSubject('');
+    setSubjects([]);
+    if (!lecture || !selectedClass || !selectedSection) return;
+    api.get(`/attendance/lecture/subjects?class_id=${selectedClass}&section_id=${selectedSection}`)
+      .then((r) => setSubjects(r.data.data || []))
+      .catch(() => setSubjects([]));
+  }, [lecture, selectedClass, selectedSection]);
 
   // Fetch classes assigned to teacher
   useEffect(() => {
@@ -34,6 +56,8 @@ export default function MarkAttendancePage() {
         setClasses(res.data.data || []);
       } catch (err) {
         console.error(err);
+      } finally {
+        setClassesLoaded(true);
       }
     };
     if (isAuthenticated) fetchClasses();
@@ -56,11 +80,14 @@ export default function MarkAttendancePage() {
   // Fetch students and existing attendance
   useEffect(() => {
     if (!selectedClass || !selectedSection || !date) return;
+    if (lecture && !subject) { setStudents([]); return; }
     const fetchAttendance = async () => {
       setLoading(true);
       try {
         const res = await api.get(
-          `/attendance/student/get?class_id=${selectedClass}&section_id=${selectedSection}&date=${date}`,
+          lecture
+            ? `/attendance/lecture/get?class_id=${selectedClass}&section_id=${selectedSection}&subject_id=${subject}&date=${date}`
+            : `/attendance/student/get?class_id=${selectedClass}&section_id=${selectedSection}&date=${date}`,
         );
         const data = res.data.data;
         setStudents(data.students || []);
@@ -79,7 +106,7 @@ export default function MarkAttendancePage() {
       }
     };
     fetchAttendance();
-  }, [selectedClass, selectedSection, date]);
+  }, [selectedClass, selectedSection, date, subject, lecture]);
 
   const toggleStatus = (studentId) => {
     const current = attendance[studentId] || 'present';
@@ -101,12 +128,13 @@ export default function MarkAttendancePage() {
         class_id: parseInt(selectedClass),
         section_id: parseInt(selectedSection),
         date,
+        ...(lecture ? { subject_id: parseInt(subject) } : {}),
         attendance: Object.entries(attendance).map(([student_id, status]) => ({
           student_id: parseInt(student_id),
           status,
         })),
       };
-      await api.post('/attendance/student/mark', payload);
+      await api.post(lecture ? '/attendance/lecture/mark' : '/attendance/student/mark', payload);
       toast.success('Attendance saved successfully!');
       setIsAlreadyMarked(true);
     } catch (err) {
@@ -159,7 +187,12 @@ export default function MarkAttendancePage() {
 
       <main className="max-w-4xl mx-auto px-4 py-6">
         {/* Filters */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-6">
+        {classesLoaded && classes.length === 0 && (
+          <div className="mb-4 rounded-xl bg-amber-50 border border-amber-200 px-4 py-3 text-sm text-amber-800">
+            No classes are assigned to you yet. Please ask the admin to assign your classes.
+          </div>
+        )}
+        <div className={`grid grid-cols-1 gap-3 mb-6 ${lecture ? 'sm:grid-cols-4' : 'sm:grid-cols-3'}`}>
           <select
             value={selectedClass}
             onChange={(e) => { setSelectedClass(e.target.value); setSelectedSection(''); setStudents([]); }}
@@ -176,6 +209,16 @@ export default function MarkAttendancePage() {
             <option value="">Select Section</option>
             {sections.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
           </select>
+          {lecture && (
+            <select
+              value={subject}
+              onChange={(e) => setSubject(e.target.value)}
+              className="px-3 py-2.5 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none"
+            >
+              <option value="">Select Subject</option>
+              {subjects.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+            </select>
+          )}
           <input
             type="date"
             value={date}

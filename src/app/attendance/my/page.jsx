@@ -49,7 +49,65 @@ const STATUS_DOT = {
 
 const prettyStatus = (s) => (s ? s.replace('_', ' ').replace(/^\w/, (c) => c.toUpperCase()) : '');
 
+// Colleges record attendance per lecture, so students see a per-subject breakdown.
+function LectureAttendance() {
+  const [month, setMonth] = useState(new Date());
+  const { data, isLoading } = useQuery({
+    queryKey: ['attendance-lecture', format(month, 'M'), format(month, 'yyyy')],
+    queryFn: async () =>
+      (await api.get(`/attendance/student/lecture-summary?month=${format(month, 'M')}&year=${format(month, 'yyyy')}`)).data?.data,
+  });
+  const subjects = data?.subjects || [];
+  const pct = data?.summary?.percentage || 0;
+  return (
+    <div className="min-h-screen bg-gray-50 pb-24">
+      <StudentHeader title="My Attendance" />
+      <main className="max-w-2xl mx-auto px-4 py-5 space-y-3">
+        <div className="flex items-center justify-between">
+          <button onClick={() => setMonth(subMonths(month, 1))} className="p-2 rounded-lg hover:bg-gray-100"><ChevronLeftIcon className="h-5 w-5" /></button>
+          <h2 className="font-semibold text-gray-900">{format(month, 'MMMM yyyy')}</h2>
+          <button onClick={() => setMonth(addMonths(month, 1))} className="p-2 rounded-lg hover:bg-gray-100"><ChevronRightIcon className="h-5 w-5" /></button>
+        </div>
+        {isLoading ? (
+          <p className="text-center text-gray-500 py-10">Loading...</p>
+        ) : (
+          <>
+            <div className="bg-white rounded-2xl border p-4">
+              <p className={`text-3xl font-extrabold ${pct >= 75 ? 'text-green-600' : 'text-red-600'}`}>{pct}%</p>
+              <p className="text-xs text-gray-500">Overall lecture attendance ({data?.summary?.attended || 0} of {data?.summary?.held || 0} lectures)</p>
+            </div>
+            {subjects.length === 0 ? (
+              <p className="text-center text-gray-400 py-8">No lectures recorded this month.</p>
+            ) : subjects.map((s) => (
+              <div key={s.subject_id} className="bg-white rounded-2xl border p-4">
+                <div className="flex justify-between">
+                  <span className="font-semibold text-gray-900">{s.subject_name}</span>
+                  <span className={`font-bold ${s.percentage >= 75 ? 'text-green-600' : 'text-red-600'}`}>{s.percentage}%</span>
+                </div>
+                <p className="text-xs text-gray-500 mt-0.5">{s.attended} attended of {s.held} lectures</p>
+              </div>
+            ))}
+          </>
+        )}
+      </main>
+      <BottomNav />
+    </div>
+  );
+}
+
 export default function MyAttendancePage() {
+  const { user } = useSelector((state) => state.auth);
+  const studentSide = ['student', 'parent'].includes(user?.role);
+  const { data: mode } = useQuery({
+    queryKey: ['attendance-mode'],
+    enabled: studentSide,
+    staleTime: 10 * 60 * 1000,
+    queryFn: async () => (await api.get('/attendance/mode')).data?.data?.mode,
+  });
+  return studentSide && mode === 'subject' ? <LectureAttendance /> : <DailyAttendancePage />;
+}
+
+function DailyAttendancePage() {
   const dispatch = useDispatch();
   const router = useRouter();
   const { isAuthenticated, user } = useSelector((state) => state.auth);
